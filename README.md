@@ -1,7 +1,26 @@
-# 船舶数字孪生大屏
+# 海上船舶监控平台
 
+> 海上船舶实时监控可视化大屏，展示航行与货物数据。
+> 
 > 服务地址 :https://fengtianxi001.github.io/MF-ShipMonitor
 
 <h1>
-  <img src="https://raw.githubusercontent.com/fengtianxi001/MF-ShipMonitor/refs/heads/master/screenshot/screenshot.png" title="screenshot">
+  <img src="./screenshot/screenshot.png" title="screenshot">
 </h1>
+
+## 更新日志
+
+##### v2.0.0
+- [x] 船舶模型细化
+- [x] 加入了雨天天气系统
+- [x] 优化了船舶的航行姿态
+- [x] 海面渲染新增定向水流效果
+- [x] 新增吃水线泡沫、船体边缘泡沫与尾迹效果
+- [x] 货物模型拆分为独立集装箱，支持点击高亮选中
+- [x] 开航后相机自动跟随船舶
+
+##### v1.0.0
+- [x] 加载 EXR 环境光照与水面材质
+- [x] 开场相机运镜，加载完成后自动定位视角
+- [x] 轨道控制器支持旋转、缩放、拖拽查看
+- [x] 鼠标点击船体高亮描边
