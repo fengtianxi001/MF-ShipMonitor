@@ -55,7 +55,7 @@ export function useThree() {
   const composers = new Map(); // 后期处理
   const mixers: any = []; // 动画混合器
   const clock = new THREE.Clock(); // 时钟
-  const renderMixins = new Map(); // 渲染混合器
+  const renderMixins = new Map<THREE.Object3D, (delta: number) => void>();
   const dracoLoader = new DRACOLoader(); // draco加载器
   dracoLoader.setDecoderPath(CONFIG.DECODER_PATH);
   dracoLoader.setDecoderConfig({ type: "js" });
@@ -151,15 +151,14 @@ export function useThree() {
   };
   // 渲染循环
   const onAnimate = () => {
-    const delta = new THREE.Clock().getDelta();
+    const delta = clock.getDelta();
+    TWEEN.update();
+    mixers.forEach((mixer: any) => mixer.update(delta));
+    renderMixins.forEach((mixin) => isFunction(mixin) && mixin(delta));
     renderer.value!.render(scene.value!, camera.value!);
-    const mixerUpdateDelta = clock.getDelta();
-    mixers.forEach((mixer: any) => mixer.update(mixerUpdateDelta));
     composers.forEach((composer) => composer.render(delta));
-    renderMixins.forEach((mixin) => isFunction(mixin) && mixin());
     css2DRenderer.value!.render(scene.value!, camera.value!);
     css3DRenderer.value!.render(scene.value!, camera.value!);
-    TWEEN.update();
     requestAnimationFrame(() => onAnimate());
   };
   // 加载 GLTF/GLB 模型
@@ -367,12 +366,12 @@ export function useThree() {
   };
 
   const animate = () => {
-    const delta = new THREE.Clock().getDelta();
+    const delta = clock.getDelta();
+    TWEEN.update();
+    mixers.forEach((mixer: any) => mixer.update(delta));
+    renderMixins.forEach((mixin) => isFunction(mixin) && mixin(delta));
     renderer.value!.render(scene.value!, camera.value!);
-    const mixerUpdateDelta = clock.getDelta();
-    mixers.forEach((mixer: any) => mixer.update(mixerUpdateDelta));
     composers.forEach((composer) => composer.render(delta));
-    renderMixins.forEach((mixin) => isFunction(mixin) && mixin());
     css2DRenderer.value!.render(scene.value!, camera.value!);
     css3DRenderer.value!.render(scene.value!, camera.value!);
 
@@ -403,6 +402,10 @@ export function useThree() {
     height: number;
     texture: string;
     options?: any;
+    flow?: {
+      direction: readonly [number, number];
+      speed: number;
+    };
   }) => {
     return new Promise<THREE.Mesh>((resolve) => {
       const waterNormals = new THREE.TextureLoader().load(
@@ -428,9 +431,47 @@ export function useThree() {
         waterGeometry,
         Object.assign(waterOptions, config.options ?? {})
       );
-      renderMixins.set(water, () => {
-        water.material.uniforms.time.value += 2.0 / 60.0;
-        // water.position.z += 100;
+      const flowOffset = new THREE.Vector2();
+      const flowDirection = config.flow
+        ? new THREE.Vector2(...config.flow.direction).normalize()
+        : undefined;
+
+      if (flowDirection) {
+        water.material.onBeforeCompile = (shader) => {
+          const declaration = "uniform sampler2D normalSampler;";
+          const samples = ["uv0", "uv1", "uv2", "uv3"].map(
+            (uv) => `texture2D( normalSampler, ${uv} )`
+          );
+          if (
+            !shader.fragmentShader.includes(declaration) ||
+            samples.some((sample) => !shader.fragmentShader.includes(sample))
+          ) {
+            throw new Error("Unable to apply directional flow to the water shader");
+          }
+
+          shader.uniforms.flowOffset = { value: flowOffset };
+          shader.fragmentShader = shader.fragmentShader.replace(
+            declaration,
+            `${declaration}\n\t\t\t\tuniform vec2 flowOffset;`
+          );
+          samples.forEach((sample) => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+              sample,
+              sample.replace(" )", " + flowOffset )")
+            );
+          });
+        };
+        water.material.customProgramCacheKey = () => "ship-forward-water-flow";
+      }
+
+      renderMixins.set(water, (delta) => {
+        if (flowDirection && config.flow) {
+          flowOffset.addScaledVector(flowDirection, config.flow.speed * delta);
+          flowOffset.x = THREE.MathUtils.euclideanModulo(flowOffset.x, 1);
+          flowOffset.y = THREE.MathUtils.euclideanModulo(flowOffset.y, 1);
+        } else {
+          water.material.uniforms.time.value += 2.0 * delta;
+        }
       });
       resolve(water);
     });

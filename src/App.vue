@@ -16,7 +16,7 @@
   </Layout>
 </template>
 <script setup lang="ts">
-import { provide } from "vue";
+import { provide, ref } from "vue";
 import {
   WidgetPanel01,
   WidgetPanel02,
@@ -30,5 +30,6 @@ import { useShip } from "@/hooks";
 
 const { container } = useShip();
 
-provide("events", {});
+const selectedContainer = ref<string | null>(null);
+provide("events", { selectedContainer });
 </script>

@@ -17,7 +17,6 @@
   </LayoutPanel>
 </template>
 <script setup lang="ts">
-import { Random } from "mockjs";
 import { LayoutPanel } from "@/layout";
 
 const source = [
@@ -25,55 +24,55 @@ const source = [
     label: "进油粘度",
     value: "12",
     unit: "cSt",
-    status: Random.pick([true, false]),
+    status: false,
   },
   {
     label: "当前燃料类型",
     value: "HFO",
     unit: "重油",
-    status: Random.pick([true, false]),
+    status: false,
   },
   {
     label: "轴功率",
     value: "18903",
     unit: "KW",
-    status: Random.pick([true, false]),
+    status: false,
   },
   {
     label: "负荷率",
     value: "40.8",
     unit: "%",
-    status: Random.pick([true, false]),
+    status: false,
   },
   {
     label: "主机转速",
     value: "46",
     unit: "rpm",
-    status: Random.pick([true, false]),
+    status: false,
   },
   {
     label: "1#缸压缩压力",
     value: "12.3",
     unit: "bar",
-    status: Random.pick([true, false]),
+    status: false,
   },
   {
     label: "冷却水温度",
     value: "82",
     unit: "摄氏度",
-    status: Random.pick([true, false]),
+    status: false,
   },
   {
     label: "扫气压力",
     value: "1.8",
     unit: "bar",
-    status: Random.pick([true, false]),
+    status: false,
   },
   {
     label: "排气温度",
     value: "310",
     unit: "摄氏度",
-    status: Random.pick([true, false]),
+    status: true,
   },
 ];
 </script>

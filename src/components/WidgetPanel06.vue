@@ -19,23 +19,19 @@
   </LayoutPanel>
 </template>
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { Random } from 'mockjs'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { LayoutPanel } from '@/layout'
 
-const directions = ['东', '东北', '北', '西北', '西', '西南', '南', '东南']
-
-const list = ref<any[]>(
-  directions.map(() => {
-    const angle = Random.integer(0, 360)
-    return {
-      name: `向${Random.pick(directions)}偏航`,
-      angle: `${angle}度`,
-      status: angle < 180 ? 1 : 0,
-      time: Random.date('MM/dd HH:mm:ss'),
-    }
-  })
-)
+const list = ref<any[]>([
+  { name: '向北偏航', angle: '2.4度', status: 1, time: '刚刚' },
+  { name: '向西偏航', angle: '7.1度', status: 0, time: '2分钟前' },
+  { name: '向东北偏航', angle: '1.8度', status: 1, time: '5分钟前' },
+  { name: '向西南偏航', angle: '5.6度', status: 0, time: '8分钟前' },
+  { name: '向东偏航', angle: '1.2度', status: 1, time: '12分钟前' },
+  { name: '向南偏航', angle: '3.1度', status: 1, time: '16分钟前' },
+  { name: '向西北偏航', angle: '6.8度', status: 0, time: '20分钟前' },
+  { name: '向东南偏航', angle: '2.0度', status: 1, time: '25分钟前' },
+])
 
 const container = ref()
 
@@ -51,6 +47,7 @@ onMounted(() => {
     }, 2000)
   }, 3000)
 })
+onUnmounted(() => window.clearInterval(timer))
 </script>
 
 <style lang="scss" scoped>

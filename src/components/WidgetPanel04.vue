@@ -17,7 +17,7 @@
   </LayoutPanel>
 </template>
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref, onMounted, onUnmounted } from "vue";
 import { LayoutPanel } from "@/layout";
 
 const list = ref([
@@ -25,79 +25,79 @@ const list = ref([
     label: "横倾角度",
     value: "15°",
     status: 1,
-    time: "2025/07/04 12:34:56",
+    time: "刚刚",
   },
   {
     label: "纵倾角度",
     value: "18°",
     status: 1,
-    time: "2025/07/04 12:34:56",
+    time: "刚刚",
   },
   {
     label: "风速",
     value: "20 m/s",
     status: 0,
-    time: "2025/07/04 12:34:56",
+    time: "实时",
   },
   {
     label: "风向",
     value: "东南",
     status: 1,
-    time: "2025/07/04 12:34:56",
+    time: "实时",
   },
   {
     label: "浪高",
     value: "20 m",
     status: 0,
-    time: "2025/07/04 12:34:56",
+    time: "实时",
   },
   {
     label: "航速",
     value: "25 km/h",
     status: 1,
-    time: "2025/07/04 12:34:56",
+    time: "实时",
   },
   {
     label: "吃水深度",
     value: "5 m",
     status: 0,
-    time: "2025/07/04 12:34:56",
+    time: "实时",
   },
   {
     label: "涌浪方向",
     value: "西北",
     status: 1,
-    time: "2025/07/04 12:34:56",
+    time: "实时",
   },
   {
     label: "涌浪周期",
     value: "6 s",
     status: 1,
-    time: "2025/07/04 12:34:56",
+    time: "实时",
   },
   {
     label: "横摇周期",
     value: "4 s",
     status: 1,
-    time: "2025/07/04 12:34:56",
+    time: "实时",
   },
   {
     label: "海水温度",
     value: "22°C",
     status: 1,
-    time: "2025/07/04 12:34:56",
+    time: "实时",
   },
   {
     label: "能见度",
     value: "10 km",
     status: 1,
-    time: "2025/07/04 12:34:56",
+    time: "实时",
   },
   {
     label: "气压",
     value: "1013 hPa",
     status: 1,
-    time: "2025/07/04 12:34:56",
+    time: "实时",
   },
 ]);
 
@@ -115,6 +115,7 @@ onMounted(() => {
     }, 2000);
   }, 3000);
 });
+onUnmounted(() => window.clearInterval(timer));
 </script>
 
 <style lang="scss" scoped>

@@ -1,7 +1,7 @@
 <template>
   <div class="layout-header">
     <div class="header-midden">
-      <div class="cn">船舶智能运维中心</div>
+      <div class="cn">海上船舶监控平台</div>
       <div class="en">Ship Intelligent Operation and Maintenance Center</div>
     </div>
     <div class="header-left">

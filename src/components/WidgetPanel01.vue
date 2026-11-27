@@ -11,83 +11,83 @@
           <span class="item-value-text">{{ item.value }}</span>
           <span class="item-value-unit">{{ item.unit }}</span>
         </div>
+        <div v-if="item.progress !== undefined" class="progress">
+          <span :style="{ width: `${item.progress}%` }"></span>
+        </div>
         <i :class="item.icon" class="item-icon"></i>
       </div>
     </div>
   </LayoutPanel>
 </template>
 <script setup lang="ts">
-import { Random } from "mockjs";
 import { LayoutPanel } from "@/layout";
+import { onUnmounted } from "vue";
 import { ref } from "vue";
 
 const current = ref(0);
 
-setInterval(() => {
+const timer = window.setInterval(() => {
   if (current.value < source.length - 1) {
     current.value++;
   } else {
     current.value = 0;
   }
 }, 1500);
+onUnmounted(() => window.clearInterval(timer));
 
 const source = [
   {
-    label: "IMO",
-    value: "9876543",
+    label: "船舶状态",
+    value: "航行中",
     icon: "fa-solid fa-code",
-    status: Random.pick([true, false]),
   },
   {
-    label: "船舶名称",
+    label: "船名",
     value: "东方复兴号",
     icon: "fa-solid fa-fingerprint",
-    status: Random.pick([true, false]),
-  },
-  {
-    label: "船舶类型",
-    value: "集装箱船",
-    icon: "fa-solid fa-ship",
-    status: Random.pick([true, false]),
-  },
-  {
-    label: "呼号",
-    value: "CXYZ",
-    icon: "fa-solid fa-phone",
-    status: Random.pick([true, false]),
-  },
-  {
-    label: "当前所在港口",
-    value: "鹿特丹港",
-    icon: "fa-solid fa-anchor",
-    status: Random.pick([true, false]),
-  },
-  {
-    label: "下一目标港口",
-    value: "汉堡港",
-    icon: "fa-solid fa-anchor",
-    status: Random.pick([true, false]),
-  },
-  {
-    label: "总吨",
-    value: "50,400",
-    unit: "吨",
-    icon: "fa-solid fa-weight-scale",
-    status: Random.pick([true, false]),
-  },
-  {
-    label: "载重吨",
-    value: "65,000",
-    unit: "吨",
-    icon: "fa-solid fa-scale-unbalanced-flip",
-    status: Random.pick([true, false]),
   },
   {
     label: "当前航速",
     value: "22.4",
     unit: "节",
     icon: "fa-solid fa-gauge-simple-high",
-    status: Random.pick([true, false]),
+  },
+  {
+    label: "航行航线",
+    value: "鹿特丹 → 汉堡",
+    icon: "fa-solid fa-route",
+  },
+  {
+    label: "集装箱总数",
+    value: "428",
+    unit: "TEU",
+    icon: "fa-solid fa-boxes-stacked",
+  },
+  {
+    label: "已装载",
+    value: "386",
+    unit: "TEU",
+    progress: 90,
+    icon: "fa-solid fa-box-open",
+  },
+  {
+    label: "冷藏箱",
+    value: "64",
+    unit: "TEU",
+    icon: "fa-solid fa-snowflake",
+  },
+  {
+    label: "异常箱",
+    value: "03",
+    unit: "个",
+    icon: "fa-solid fa-triangle-exclamation",
+  },
+  {
+    label: "装载率",
+    value: "90.2",
+    unit: "%",
+    progress: 90.2,
+    icon: "fa-solid fa-chart-pie",
   },
 ];
 </script>
@@ -133,6 +133,18 @@ $emphasize-color: #74f7fd;
       }
       .item-value-unit {
         font-size: 13px;
+      }
+    }
+    .progress {
+      width: 80%;
+      height: 3px;
+      margin-top: 8px;
+      overflow: hidden;
+      background-color: #ffffff18;
+      span {
+        display: block;
+        height: 100%;
+        background: linear-gradient(90deg, #55d8ff, #74fabd);
       }
     }
     .item-icon {
