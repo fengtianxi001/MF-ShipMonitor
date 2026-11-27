@@ -1,6 +1,6 @@
 # 海上船舶监控平台
 
-> 海上船舶实时监控可视化大屏，展示航行与货物数据。
+> 海上船舶实时监控可视化大屏案例。
 > 
 > 服务地址 :https://fengtianxi001.github.io/MF-ShipMonitor
 
