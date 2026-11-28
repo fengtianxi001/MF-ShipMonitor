@@ -83,7 +83,7 @@ export function useThree() {
     camera.value = new THREE.PerspectiveCamera(
       45,
       clientWidth / clientHeight,
-      0.1,
+      1,
       10000
     );
     camera.value.position.set(...CONFIG.CAMERA_POSITION);
@@ -465,12 +465,11 @@ export function useThree() {
       }
 
       renderMixins.set(water, (delta) => {
+        water.material.uniforms.time.value += 0.8 * delta;
         if (flowDirection && config.flow) {
           flowOffset.addScaledVector(flowDirection, config.flow.speed * delta);
           flowOffset.x = THREE.MathUtils.euclideanModulo(flowOffset.x, 1);
           flowOffset.y = THREE.MathUtils.euclideanModulo(flowOffset.y, 1);
-        } else {
-          water.material.uniforms.time.value += 2.0 * delta;
         }
       });
       resolve(water);

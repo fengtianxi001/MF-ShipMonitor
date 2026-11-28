@@ -17,14 +17,46 @@ import ContainerInfoLabel from "@/components/ContainerInfoLabel.vue";
 const SHIP_ROTATION_Y = Math.PI / 2 + Math.PI / 4;
 const SHIP_SPEED = 12;
 const CAMERA_FOLLOW_SPEED = 1.5;
+const CAMERA_TRAIL_OFFSET = 65;
+const HEAVE_WAVE_SCALE = 6;
+const PITCH_WAVE_SCALE = 18;
+const ROLL_WAVE_SCALE = 12;
+const SHIP_MOTION_RESPONSE = 1.2;
 const WATER_LEVEL = -40;
-const SURFACE_EFFECT_LEVEL = WATER_LEVEL + 0.35;
+const SURFACE_EFFECT_LEVEL = WATER_LEVEL + 0.8;
 const WEATHER = {
   rainIntensity: 0.8,
   windDirection: new THREE.Vector3(0.45, 0, 0.2).normalize(),
   windSpeed: 8,
   fogDensity: 0.00055,
 } as const;
+const seaWind = new THREE.Vector2(
+  WEATHER.windDirection.x,
+  WEATHER.windDirection.z
+).normalize();
+const SEA_WAVES = [
+  {
+    direction: seaWind,
+    amplitude: 0.46,
+    wavelength: 280,
+    angularSpeed: 0.78,
+    phase: 0,
+  },
+  {
+    direction: seaWind.clone().rotateAround(new THREE.Vector2(), 0.38),
+    amplitude: 0.27,
+    wavelength: 165,
+    angularSpeed: 1.05,
+    phase: 2.1,
+  },
+  {
+    direction: seaWind.clone().rotateAround(new THREE.Vector2(), -0.62),
+    amplitude: 0.12,
+    wavelength: 95,
+    angularSpeed: 1.5,
+    phase: 4.4,
+  },
+] as const;
 
 const CONFIG = {
   WATER: `${import.meta.env.VITE_API_DOMAIN}/textures/waternormals.jpg`,
@@ -65,8 +97,6 @@ export function useShip() {
     shipModel: null as THREE.Group | null,
     wake: null as THREE.Mesh | null,
     waterlineFoam: null as THREE.Mesh | null,
-    edgeFoam: null as THREE.Mesh | null,
-    waterOccluder: null as THREE.Mesh | null,
     rain: null as THREE.Points | null,
     containerInfo: null as CSS2DObject | null,
   };
@@ -74,14 +104,44 @@ export function useShip() {
   const shipForward = new THREE.Vector3(-1, 0, 0)
     .applyAxisAngle(new THREE.Vector3(0, 1, 0), SHIP_ROTATION_Y)
     .normalize();
+  const shipStarboard = shipForward
+    .clone()
+    .applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+  const waterFlow = {
+    direction: [shipForward.x, shipForward.z] as const,
+    speed: 0,
+  };
   const cameraOffset = new THREE.Vector3();
+  const bowPosition = new THREE.Vector3();
+  const sternPosition = new THREE.Vector3();
+  const portPosition = new THREE.Vector3();
+  const starboardPosition = new THREE.Vector3();
+  const rollRotation = new THREE.Quaternion();
+  const pitchRotation = new THREE.Quaternion();
+  const rollAxis = new THREE.Vector3(1, 0, 0);
+  const pitchAxis = new THREE.Vector3(0, 0, 1);
   let isSailing = false;
+
+  const sampleSeaHeight = (x: number, z: number, time: number) =>
+    SEA_WAVES.reduce(
+      (height, wave) =>
+        height +
+        wave.amplitude *
+          Math.sin(
+            ((x * wave.direction.x + z * wave.direction.y) *
+              Math.PI *
+              2) /
+              wave.wavelength -
+              time * wave.angularSpeed +
+              wave.phase
+          ),
+      0
+    );
 
   const boostrap = async () => {
     await loadExrEnv();
     await loadWaterEnv();
     await loadShipModel();
-    loadWaterOccluder();
     loadWeather();
     loadWaterlineFoam();
     loadWake();
@@ -106,22 +166,38 @@ export function useShip() {
         clearContainerInfo();
       }
     });
-    // 镜头移动
-    // -420, 150, 120;
+    const initialTarget = ocontrol.value!.target.clone();
+    const entryTarget = models.ship!.position
+      .clone()
+      .addScaledVector(shipForward, -CAMERA_TRAIL_OFFSET);
     transitionAnimation({
-      from: camera.value!.position,
-      to: { x: -504, y: 180, z: 144 },
+      from: {
+        x: camera.value!.position.x,
+        y: camera.value!.position.y,
+        z: camera.value!.position.z,
+        progress: 0,
+      },
+      to: {
+        x: -504 - shipForward.x * CAMERA_TRAIL_OFFSET,
+        y: 180,
+        z: 144 - shipForward.z * CAMERA_TRAIL_OFFSET,
+        progress: 1,
+      },
       duration: 2_000,
       easing: TWEEN.Easing.Quintic.InOut,
-      onUpdate: ({ x, y, z }: any) => {
+      onUpdate: ({ x, y, z, progress }) => {
         camera.value!.position.set(x, y, z);
+        ocontrol.value!.target.lerpVectors(initialTarget, entryTarget, progress);
         ocontrol.value?.update();
       },
       onComplete() {
-        cameraOffset.copy(camera.value!.position).sub(models.ship!.position);
-        ocontrol.value!.target.copy(models.ship!.position);
+        ocontrol.value!.target
+          .copy(models.ship!.position)
+          .addScaledVector(shipForward, -CAMERA_TRAIL_OFFSET);
+        cameraOffset.copy(camera.value!.position).sub(ocontrol.value!.target);
         ocontrol.value!.update();
         isSailing = true;
+        waterFlow.speed = (SHIP_SPEED * 0.25) / 103;
       },
     }).start();
   };
@@ -210,8 +286,25 @@ export function useShip() {
       texture: CONFIG.WATER,
       width: 1000 * 100,
       height: 1000 * 100,
+      flow: waterFlow,
     }).then((water) => {
       models.water = water;
+      const renderReflection = water.onBeforeRender;
+      water.onBeforeRender = (...args) => {
+        // Surface foam should not appear a second time in the water reflection.
+        const surfaceEffects = [models.waterlineFoam, models.wake].filter(
+          (effect): effect is THREE.Mesh => effect !== null
+        );
+        const visibility = surfaceEffects.map((effect) => effect.visible);
+        surfaceEffects.forEach((effect) => (effect.visible = false));
+        try {
+          renderReflection.apply(water, args);
+        } finally {
+          surfaceEffects.forEach(
+            (effect, index) => (effect.visible = visibility[index])
+          );
+        }
+      };
       models.water.rotation.x = -Math.PI * 0.5;
       models.water.position.y = WATER_LEVEL;
       models.water.renderOrder = -1;
@@ -291,169 +384,17 @@ export function useShip() {
     });
   };
 
-  const loadWaterOccluder = () => {
-    const halfLength = 176;
-    const halfWidth = 32;
-    const bowLength = 38;
-    const shape = new THREE.Shape();
-    shape.moveTo(-halfLength, -halfWidth * 0.72);
-    shape.lineTo(halfLength - bowLength, -halfWidth);
-    shape.quadraticCurveTo(halfLength, -halfWidth * 0.5, halfLength, 0);
-    shape.quadraticCurveTo(
-      halfLength,
-      halfWidth * 0.5,
-      halfLength - bowLength,
-      halfWidth
-    );
-    shape.lineTo(-halfLength, halfWidth * 0.72);
-    shape.quadraticCurveTo(-halfLength - 12, 0, -halfLength, -halfWidth * 0.72);
-
-    const geometry = new THREE.ShapeGeometry(shape);
-    geometry.rotateX(-Math.PI * 0.5);
-    const material = new THREE.MeshBasicMaterial({
-      colorWrite: false,
-      depthWrite: true,
-      depthTest: true,
-      side: THREE.DoubleSide,
-    });
-
-    models.waterOccluder = new THREE.Mesh(geometry, material);
-    models.waterOccluder.rotation.y = SHIP_ROTATION_Y;
-    models.waterOccluder.position.copy(models.ship!.position);
-    models.waterOccluder.position.y = WATER_LEVEL + 0.08;
-    models.waterOccluder.renderOrder = -2;
-    scene.value!.add(models.waterOccluder);
-
-    renderMixins.set(models.waterOccluder, () => {
-      models.waterOccluder!.position.x = models.ship!.position.x;
-      models.waterOccluder!.position.z = models.ship!.position.z;
-    });
-  };
-
   const loadWaterlineFoam = () => {
-    const geometry = new THREE.PlaneGeometry(360, 95, 1, 1);
+    const geometry = new THREE.PlaneGeometry(460, 150, 1, 1);
     geometry.rotateX(-Math.PI * 0.5);
     const material = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       depthTest: true,
       side: THREE.DoubleSide,
-      uniforms: {
-        time: { value: 0 },
-      },
-      vertexShader: `
-        varying vec2 vUv;
-
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float time;
-        varying vec2 vUv;
-
-        float noise(vec2 point) {
-          return fract(sin(dot(point, vec2(12.9898, 78.233))) * 43758.5453);
-        }
-
-        void main() {
-          vec2 centered = vUv - 0.5;
-          float alongHull = abs(centered.x) * 2.0;
-          float fromHull = abs(centered.y) * 2.0;
-          float hullEdge = 0.30 + 0.17 * smoothstep(0.2, 1.0, alongHull);
-          float band = 1.0 - smoothstep(0.015, 0.22, abs(fromHull - hullEdge));
-          float endFade = 1.0 - smoothstep(0.82, 1.0, alongHull);
-          float bowSwell = smoothstep(0.0, 0.22, alongHull);
-          float wave = 0.68 + 0.32 * sin(vUv.x * 58.0 - time * 2.4);
-          float grain = 0.78 + 0.22 * noise(floor(vUv * vec2(80.0, 32.0)));
-          float alpha = band * endFade * (0.8 + bowSwell * 0.2) * wave * grain * 0.62;
-
-          if (alpha < 0.01) discard;
-          gl_FragColor = vec4(vec3(0.9, 0.96, 1.0), alpha);
-        }
-      `,
-    });
-
-    models.waterlineFoam = new THREE.Mesh(geometry, material);
-    models.waterlineFoam.rotation.y = SHIP_ROTATION_Y;
-    models.waterlineFoam.position.copy(models.ship!.position);
-    models.waterlineFoam.position.y = SURFACE_EFFECT_LEVEL;
-    models.waterlineFoam.renderOrder = 1;
-    scene.value!.add(models.waterlineFoam);
-
-    renderMixins.set(models.waterlineFoam, (delta) => {
-      material.uniforms.time.value += delta;
-      models.waterlineFoam!.position.x = models.ship!.position.x;
-      models.waterlineFoam!.position.z = models.ship!.position.z;
-    });
-
-    loadEdgeFoam();
-  };
-
-  const loadEdgeFoam = () => {
-    const geometry = new THREE.PlaneGeometry(350, 105, 1, 1);
-    geometry.rotateX(-Math.PI * 0.5);
-    const material = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      depthTest: true,
-      side: THREE.DoubleSide,
-      uniforms: { time: { value: 0 } },
-      vertexShader: `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float time;
-        varying vec2 vUv;
-
-        float noise(vec2 point) {
-          return fract(sin(dot(point, vec2(12.9898, 78.233))) * 43758.5453);
-        }
-
-        void main() {
-          float alongHull = abs(vUv.x - 0.5) * 2.0;
-          float fromHull = abs(vUv.y - 0.5) * 2.0;
-          float edge = 0.39 + 0.13 * smoothstep(0.1, 1.0, alongHull);
-          float fragments = 1.0 - smoothstep(0.035, 0.12,
-            abs(fromHull - edge + sin(vUv.x * 70.0 + time * 2.8) * 0.035));
-          float spray = smoothstep(0.55, 0.95, alongHull);
-          float broken = 0.58 + 0.42 * sin(vUv.x * 110.0 - time * 4.0);
-          float grain = 0.7 + 0.3 * noise(floor(vUv * vec2(120.0, 40.0)));
-          float alpha = fragments * (0.6 + spray * 0.4) * broken * grain * 0.5;
-
-          if (alpha < 0.018) discard;
-          gl_FragColor = vec4(0.96, 0.99, 1.0, alpha);
-        }
-      `,
-    });
-
-    models.edgeFoam = new THREE.Mesh(geometry, material);
-    models.edgeFoam.rotation.y = SHIP_ROTATION_Y;
-    models.edgeFoam.position.copy(models.ship!.position);
-    models.edgeFoam.position.y = SURFACE_EFFECT_LEVEL + 0.16;
-    models.edgeFoam.renderOrder = 1;
-    scene.value!.add(models.edgeFoam);
-
-    renderMixins.set(models.edgeFoam, (delta) => {
-      material.uniforms.time.value += delta;
-      models.edgeFoam!.position.x = models.ship!.position.x;
-      models.edgeFoam!.position.z = models.ship!.position.z;
-    });
-  };
-
-  const loadWake = () => {
-    const geometry = new THREE.PlaneGeometry(420, 180, 1, 1);
-    geometry.rotateX(-Math.PI * 0.5);
-    const material = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      depthTest: true,
-      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
       uniforms: {
         time: { value: 0 },
       },
@@ -473,21 +414,119 @@ export function useShip() {
           return fract(sin(dot(point, vec2(12.9898, 78.233))) * 43758.5453);
         }
 
+        float noise(vec2 point) {
+          vec2 cell = floor(point);
+          vec2 f = fract(point);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(random(cell), random(cell + vec2(1.0, 0.0)), f.x),
+            mix(random(cell + vec2(0.0, 1.0)), random(cell + vec2(1.0)), f.x),
+            f.y
+          );
+        }
+
+        void main() {
+          vec2 p = (vUv - 0.5) * vec2(460.0, 150.0);
+          float halfWidth = mix(5.0, 32.0, smoothstep(-200.0, -145.0, p.x));
+          float fromHull = abs(p.y) - halfWidth;
+          float side = exp(-pow(abs(fromHull - 4.0) / 10.0, 2.0))
+            * smoothstep(-205.0, -175.0, p.x)
+            * (1.0 - smoothstep(175.0, 205.0, p.x));
+          float bowRadius = length(vec2(p.x + 185.0, p.y * 1.1));
+          float bow = exp(-pow(abs(bowRadius - 30.0) / 9.0, 2.0))
+            * (1.0 - smoothstep(-190.0, -170.0, p.x));
+
+          vec2 flow = vec2((p.x - time * 12.0) / 14.0, p.y / 8.0);
+          float breakup = noise(flow) * 0.62 + noise(flow * 2.2 + 11.0) * 0.38;
+          float froth = smoothstep(0.2, 0.72, breakup);
+          float ripples = 0.7 + 0.3 * sin(p.x * 0.24 - time * 2.0 + abs(p.y) * 0.3);
+          float alpha = clamp((side * ripples + bow * 1.15) * (0.25 + 0.75 * froth) * 0.55, 0.0, 0.7);
+          gl_FragColor = vec4(vec3(0.85, 0.94, 0.97), alpha);
+        }
+      `,
+    });
+
+    models.waterlineFoam = new THREE.Mesh(geometry, material);
+    models.waterlineFoam.rotation.y = SHIP_ROTATION_Y;
+    models.waterlineFoam.position.copy(models.ship!.position);
+    models.waterlineFoam.position.y = SURFACE_EFFECT_LEVEL;
+    models.waterlineFoam.renderOrder = 1;
+    scene.value!.add(models.waterlineFoam);
+
+    renderMixins.set(models.waterlineFoam, (delta) => {
+      material.uniforms.time.value += delta;
+      models.waterlineFoam!.position.x = models.ship!.position.x;
+      models.waterlineFoam!.position.z = models.ship!.position.z;
+    });
+  };
+
+  const loadWake = () => {
+    const wakeLength = 650;
+    const sternOffset = 190;
+    const geometry = new THREE.PlaneGeometry(wakeLength, 360, 1, 1);
+    geometry.rotateX(-Math.PI * 0.5);
+    const material = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+      uniforms: {
+        time: { value: 0 },
+        speed: { value: SHIP_SPEED },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float time;
+        uniform float speed;
+        varying vec2 vUv;
+
+        float random(vec2 point) {
+          return fract(sin(dot(point, vec2(12.9898, 78.233))) * 43758.5453);
+        }
+
+        float noise(vec2 point) {
+          vec2 cell = floor(point);
+          vec2 f = fract(point);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(random(cell), random(cell + vec2(1.0, 0.0)), f.x),
+            mix(random(cell + vec2(0.0, 1.0)), random(cell + vec2(1.0)), f.x),
+            f.y
+          );
+        }
+
         void main() {
           float distanceBehind = vUv.x;
-          float distanceFromCenter = abs(vUv.y - 0.5) * 2.0;
-          float wakeWidth = mix(0.06, 0.92, distanceBehind);
-          float edge = 1.0 - smoothstep(0.035, 0.12, abs(distanceFromCenter - wakeWidth));
-          float center = (1.0 - smoothstep(0.02, 0.28, distanceFromCenter))
-            * (1.0 - distanceBehind);
-          float ripple = 0.65 + 0.35 * sin(distanceBehind * 90.0 - time * 5.0
-            + distanceFromCenter * 18.0);
-          float noise = 0.7 + random(floor(vUv * vec2(90.0, 45.0))) * 0.3;
-          float fade = smoothstep(0.0, 0.05, distanceBehind)
-            * (1.0 - smoothstep(0.68, 1.0, distanceBehind));
-          float alpha = (edge * ripple + center * 0.7) * noise * fade * 0.55;
+          float across = abs(vUv.y - 0.5) * 2.0;
+          float width = mix(0.12, 0.85, distanceBehind);
+          float envelope = 1.0 - smoothstep(width * 0.65, width, across);
+          float fade = smoothstep(0.0, 0.025, distanceBehind)
+            * (1.0 - smoothstep(0.18, 1.0, distanceBehind));
 
-          gl_FragColor = vec4(vec3(0.88, 0.95, 1.0), alpha);
+          vec2 flow = vec2((distanceBehind * 650.0 - time * speed) / 15.0,
+                           (vUv.y - 0.5) * 22.0);
+          float turbulence = noise(flow) * 0.58
+            + noise(flow * 2.1 + 8.0) * 0.29
+            + noise(flow * 4.3 + 17.0) * 0.13;
+          float foam = smoothstep(0.38, 0.75, turbulence);
+          float center = 1.0 - smoothstep(0.03, mix(0.24, 0.48, distanceBehind), across);
+          float arms = exp(-pow((across - width * 0.7) / 0.12, 2.0));
+          float ripple = 0.5 + 0.5 * sin(distanceBehind * 55.0
+            - across * 20.0 - time * speed * 55.0 / 650.0);
+          float alpha = envelope * fade *
+            (center * (0.06 + foam * 0.22) + foam * 0.06
+              + arms * ripple * foam * 0.12);
+          gl_FragColor = vec4(vec3(0.78, 0.88, 0.91), alpha);
         }
       `,
     });
@@ -496,8 +535,8 @@ export function useShip() {
     models.wake.rotation.y = SHIP_ROTATION_Y;
     models.wake.position
       .copy(models.ship!.position)
-      .addScaledVector(shipForward, -210);
-    models.wake.position.y = SURFACE_EFFECT_LEVEL + 0.1;
+      .addScaledVector(shipForward, -(sternOffset + wakeLength / 2));
+    models.wake.position.y = SURFACE_EFFECT_LEVEL;
     models.wake.renderOrder = 2;
     scene.value!.add(models.wake);
 
@@ -505,8 +544,8 @@ export function useShip() {
       material.uniforms.time.value += delta;
       models
         .wake!.position.copy(models.ship!.position)
-        .addScaledVector(shipForward, -210);
-      models.wake!.position.y = SURFACE_EFFECT_LEVEL + 0.1;
+        .addScaledVector(shipForward, -(sternOffset + wakeLength / 2));
+      models.wake!.position.y = SURFACE_EFFECT_LEVEL;
     });
   };
 
@@ -517,46 +556,88 @@ export function useShip() {
       const scale = 200;
       models.shipModel.scale.set(scale, scale, scale);
       models.ship = new THREE.Group();
-      models.ship.position.set(0, 15, 40);
+      models.ship.position.set(0, 9, 40);
       models.ship.rotation.y = SHIP_ROTATION_Y;
       models.ship.add(models.shipModel);
       scene.value!.add(models.ship);
 
-      const basePosition = models.ship.position.clone();
-      const baseRotation = models.ship.rotation.clone();
+      const coursePosition = models.ship.position.clone();
+      const baseRotation = models.ship.quaternion.clone();
       const targetCameraPosition = new THREE.Vector3();
+      const cameraTarget = new THREE.Vector3();
       let elapsed = 0;
+      let heave = 0;
+      let pitch = 0;
+      let roll = 0;
       renderMixins.set(models.ship, (delta) => {
         elapsed += delta;
 
         if (isSailing) {
-          models.ship!.position.addScaledVector(
-            shipForward,
-            SHIP_SPEED * delta
-          );
+          coursePosition.addScaledVector(shipForward, SHIP_SPEED * delta);
 
           const followFactor = 1 - Math.exp(-CAMERA_FOLLOW_SPEED * delta);
-          targetCameraPosition.copy(models.ship!.position).add(cameraOffset);
+          cameraTarget
+            .copy(coursePosition)
+            .addScaledVector(shipForward, -CAMERA_TRAIL_OFFSET);
+          targetCameraPosition.copy(cameraTarget).add(cameraOffset);
           camera.value!.position.lerp(targetCameraPosition, followFactor);
-          ocontrol.value!.target.lerp(models.ship!.position, followFactor);
+          ocontrol.value!.target.lerp(cameraTarget, followFactor);
           ocontrol.value!.update();
         }
 
-        models.ship!.position.y =
-          basePosition.y +
-          Math.sin(elapsed * 0.55) * 0.42 +
-          Math.sin(elapsed * 1.37 + 1.4) * 0.16 +
-          Math.sin(elapsed * 2.41 + 0.3) * 0.06;
-        models.ship!.rotation.x =
-          baseRotation.x +
-          Math.sin(elapsed * 0.43 + 0.7) * 0.006 +
-          Math.sin(elapsed * 1.19) * 0.0025 +
-          Math.sin(elapsed * 2.13 + 1.1) * 0.001;
-        models.ship!.rotation.z =
-          baseRotation.z +
-          Math.sin(elapsed * 0.68 + 1.2) * 0.009 +
-          Math.sin(elapsed * 1.71 + 0.2) * 0.0035 +
-          Math.sin(elapsed * 2.83) * 0.0012;
+        const shipPosition = models.ship!.position;
+        const surge =
+          Math.sin(elapsed * 0.42) * 6 +
+          Math.sin(elapsed * 0.71 + 0.6) * 1.5;
+        shipPosition.copy(coursePosition).addScaledVector(shipForward, surge);
+        bowPosition.copy(shipPosition).addScaledVector(shipForward, 150);
+        sternPosition.copy(shipPosition).addScaledVector(shipForward, -140);
+        portPosition.copy(shipPosition).addScaledVector(shipStarboard, -32);
+        starboardPosition.copy(shipPosition).addScaledVector(shipStarboard, 32);
+
+        const bowHeight = sampleSeaHeight(
+          bowPosition.x,
+          bowPosition.z,
+          elapsed
+        );
+        const sternHeight = sampleSeaHeight(
+          sternPosition.x,
+          sternPosition.z,
+          elapsed
+        );
+        const portHeight = sampleSeaHeight(
+          portPosition.x,
+          portPosition.z,
+          elapsed
+        );
+        const starboardHeight = sampleSeaHeight(
+          starboardPosition.x,
+          starboardPosition.z,
+          elapsed
+        );
+
+        const response = 1 - Math.exp(-SHIP_MOTION_RESPONSE * delta);
+        heave = THREE.MathUtils.lerp(
+          heave,
+          ((bowHeight + sternHeight + portHeight + starboardHeight) / 4) *
+            HEAVE_WAVE_SCALE,
+          response
+        );
+        pitch = THREE.MathUtils.lerp(
+          pitch,
+          Math.atan2((bowHeight - sternHeight) * PITCH_WAVE_SCALE, 290),
+          response
+        );
+        roll = THREE.MathUtils.lerp(
+          roll,
+          Math.atan2((starboardHeight - portHeight) * ROLL_WAVE_SCALE, 64),
+          response
+        );
+        shipPosition.y = coursePosition.y + heave;
+        models.ship!.quaternion
+          .copy(baseRotation)
+          .multiply(rollRotation.setFromAxisAngle(rollAxis, -roll))
+          .multiply(pitchRotation.setFromAxisAngle(pitchAxis, -pitch));
       });
 
       loading.loaded += 1;
